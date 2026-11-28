@@ -11,12 +11,16 @@ ApplicationWindow {
     color: "#121212"
 
     property string audioStatus: "idle"
+    property string loadState: qsTr("检查中…")
 
     Timer {
         interval: 300
         running: true
         repeat: true
-        onTriggered: window.audioStatus = audioBridge.status()
+        onTriggered: {
+            window.audioStatus = audioBridge.status()
+            window.loadState = audioBridge.loadState()
+        }
     }
 
     ColumnLayout {
@@ -39,6 +43,16 @@ ApplicationWindow {
             color: "#b0b0b0"
             font.pixelSize: 13
             Layout.alignment: Qt.AlignHCenter
+        }
+
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("Rust 库：") + window.loadState
+            color: window.loadState.startsWith("dlopen") || window.loadState.startsWith("symbol")
+                   ? "#ff7b72" : "#7bd88f"
+            font.pixelSize: 11
+            wrapMode: Text.WrapAnywhere
         }
 
         Rectangle {
