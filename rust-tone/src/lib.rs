@@ -68,7 +68,10 @@ fn play_blocking(ms: u32, freq: f32) -> Result<(u32, u16, String), String> {
     let device = host
         .default_output_device()
         .ok_or_else(|| String::from("no default output device"))?;
-    let name = device.name().unwrap_or_else(|_| String::from("unknown"));
+    let name = device
+        .description()
+        .map(|d| d.name().to_owned())
+        .unwrap_or_else(|_| String::from("unknown"));
     let supported = device
         .default_output_config()
         .map_err(|e| format!("default_output_config: {e}"))?;
