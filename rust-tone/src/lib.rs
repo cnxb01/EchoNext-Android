@@ -72,8 +72,8 @@ fn play_blocking(ms: u32, freq: f32) -> Result<(u32, u16, String), String> {
     let supported = device
         .default_output_config()
         .map_err(|e| format!("default_output_config: {e}"))?;
-    let sample_rate = supported.sample_rate().0;
-    let channels = supported.channels();
+    let sample_rate: u32 = supported.sample_rate();
+    let channels: u16 = supported.channels();
     let config: cpal::StreamConfig = supported.config();
 
     let step = f64::from(freq) * TAU / f64::from(sample_rate);
@@ -82,7 +82,7 @@ fn play_blocking(ms: u32, freq: f32) -> Result<(u32, u16, String), String> {
 
     let stream = device
         .build_output_stream(
-            &config,
+            config,
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 for frame in data.chunks_mut(channel_count) {
                     let value = (phase.sin() * 0.22) as f32;
