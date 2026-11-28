@@ -36,7 +36,7 @@ jobs:
           export CFLAGS_aarch64_linux_android="--sysroot=$SYSROOT --target=aarch64-linux-android26"
           export CXXFLAGS_aarch64_linux_android="$CFLAGS_aarch64_linux_android"
           rustup target add aarch64-linux-android
-          cargo build --release --manifest-path rust-tone/Cargo.toml --target aarch64-linux-android 2>&1 | tail -25
+          cargo build --release --manifest-path rust-tone/Cargo.toml --target aarch64-linux-android 2>&1 | tee rust-log.txt | tail -25
           ls -la rust-tone/target/aarch64-linux-android/release/*.so
           file rust-tone/target/aarch64-linux-android/release/libecho_android_audio.so
 
@@ -91,5 +91,6 @@ jobs:
           path: |
             out/*.apk
             build-log.txt
+            rust-log.txt
           if-no-files-found: warn
           retention-days: 14
