@@ -1,0 +1,92 @@
+name: Android portability probe
+
+# Answers the two questions that gate the whole Android port:
+#   1. Is there a usable Qt 6.12 for Android (arm64) build?
+#   2. Does the Rust workspace cross-compile to aarch64-linux-android?
+# Everything is written to report files and uploaded, because job logs are not
+# always reachable from the requester's network.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain inventory
+        run: |
+          {
+            echo "# runner toolchain"
+            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
+            echo "ANDROID_NDK_LATEST_HOME=$ANDROID_NDK_LATEST_HOME"
+            echo "--- ndk versions ---"
+            ls "$ANDROID_SDK_ROOT/ndk" 2>/dev/null || true
+            echo "--- sdk platforms ---"
+            ls "$ANDROID_SDK_ROOT/platforms" 2>/dev/null | tail -5 || true
+            echo "--- java ---"
+            java -version 2>&1 | head -2
+            echo "--- rust ---"
+            rustc --version
+          } > report-00-toolchain.txt 2>&1
+
+      - name: Qt for Android availability
+        continue-on-error: true
+        run: |
+          {
+            echo "# aqt list-qt linux android --spec 6.12"
+            python -m pip install --quiet aqtinstall
+            python -m aqt list-qt linux android --spec 6.12 || true
+            echo
+            echo "# aqt list-qt linux android --arch 6.12.0"
+            python -m aqt list-qt linux android --arch 6.12.0 || true
+            echo
+            echo "# aqt list-qt linux android --arch 6.12.1"
+            python -m aqt list-qt linux android --arch 6.12.1 || true
+            echo
+            echo "# aqt install attempt (6.12.0 arm64_v8a)"
+            python -m aqt install-qt linux android 6.12.0 android_arm64_v8a --outputdir /tmp/qt-android || true
+            echo
+            echo "# resulting tree"
+            ls /tmp/qt-android 2>/dev/null || true
+          } > report-01-qt.txt 2>&1
+
+      - name: Clone upstream sources
+        run: git clone --depth 1 https://github.com/hoowhoami/EchoMusicNext.git src
+
+      - name: Rust cross-compile probe
+        continue-on-error: true
+        run: |
+          set -x
+          rustup target add aarch64-linux-android
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          {
+            echo "# echo-audio"
+            cargo check --manifest-path src/Cargo.toml -p echo-audio --target aarch64-linux-android 2>&1 | tail -120
+            echo "# exit=$?"
+            echo
+            echo "# echo-api"
+            cargo check --manifest-path src/Cargo.toml -p echo-api --target aarch64-linux-android 2>&1 | tail -80
+            echo
+            echo "# echo-ffi"
+            cargo check --manifest-path src/Cargo.toml -p echo-ffi --target aarch64-linux-android 2>&1 | tail -80
+          } > report-02-rust.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portability-report
+          path: report-*.txt
+          if-no-files-found: warn
+          retention-days: 14
