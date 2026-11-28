@@ -1,0 +1,57 @@
+name: Android spike APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Qt 6.12 for Android arm64 + desktop host
+        run: |
+          python -m pip install --quiet aqtinstall
+          aqt install-qt linux android 6.12.0 android_arm64_v8a --outputdir /tmp/qt-android
+          aqt install-qt linux desktop 6.12.0 linux_gcc_64 --outputdir /tmp/qt-host
+          ls /tmp/qt-android/6.12.0/android_arm64_v8a/bin | head
+
+      - name: Configure and build APK
+        continue-on-error: true
+        run: |
+          export ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export ANDROID_NDK="$ANDROID_NDK_ROOT"
+          QT_ANDROID=/tmp/qt-android/6.12.0/android_arm64_v8a
+          QT_HOST=/tmp/qt-host/6.12.0/gcc_64
+          {
+            echo "# ndk=$ANDROID_NDK_ROOT"
+            echo "# java: $(java -version 2>&1 | head -1)"
+            set -x
+            "$QT_ANDROID/bin/qt-cmake" -S spike -B build \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DQT_ANDROID_ABIS=arm64-v8a \
+              -DQT_HOST_PATH="$QT_HOST" || exit 10
+            cmake --build build --target apk -j 4 || exit 11
+          } > build-log.txt 2>&1
+          echo "exit=$?"
+          tail -40 build-log.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-apk
+          path: |
+            build/**/*.apk
+            build-log.txt
+          if-no-files-found: warn
+          retention-days: 14
