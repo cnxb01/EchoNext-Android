@@ -23,14 +23,12 @@ jobs:
           python -m pip install --quiet aqtinstall
           aqt install-qt linux android 6.12.0 android_arm64_v8a --outputdir /tmp/qt-android
           aqt install-qt linux desktop 6.12.0 linux_gcc_64 --outputdir /tmp/qt-host
-          ls /tmp/qt-android/6.12.0/android_arm64_v8a/bin | head
 
-      - name: Configure and build APK
+      - name: Configure and build APK (debug, installable)
         continue-on-error: true
         run: |
           export ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
-          export ANDROID_NDK="$ANDROID_NDK_ROOT"
           QT_ANDROID=/tmp/qt-android/6.12.0/android_arm64_v8a
           QT_HOST=/tmp/qt-host/6.12.0/gcc_64
           {
@@ -38,20 +36,50 @@ jobs:
             echo "# java: $(java -version 2>&1 | head -1)"
             set -x
             "$QT_ANDROID/bin/qt-cmake" -S spike -B build \
-              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_BUILD_TYPE=Debug \
               -DQT_ANDROID_ABIS=arm64-v8a \
               -DQT_HOST_PATH="$QT_HOST" || exit 10
             cmake --build build --target apk -j 4 || exit 11
           } > build-log.txt 2>&1
           echo "exit=$?"
-          tail -40 build-log.txt
+          tail -25 build-log.txt
+
+      - name: Collect and sign APK if needed
+        if: always()
+        run: |
+          set -x
+          mkdir -p out
+          find build -name "*.apk" | while read -r apk; do echo "found: $apk"; done
+          APK=$(find build -name "*-debug.apk" | head -1)
+          if [ -z "$APK" ]; then APK=$(find build -name "*.apk" | head -1); fi
+          if [ -z "$APK" ]; then echo "no apk produced"; exit 0; fi
+          cp "$APK" out/EchoNext-Spike.apk
+          BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          if "$BUILD_TOOLS/aapt2" dump badging out/EchoNext-Spike.apk >/dev/null 2>&1; then
+            echo "apk parses"
+          fi
+          # 若仍是 unsigned，用临时 debug keystore 签一下，保证手机能装
+          if unzip -l out/EchoNext-Spike.apk | grep -q "META-INF/CERT.RSA\|META-INF/.*\.RSA"; then
+            echo "already signed"
+          else
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" 2>/dev/null || true
+            "$BUILD_TOOLS/zipalign" -p -f 4 out/EchoNext-Spike.apk out/aligned.apk
+            "$BUILD_TOOLS/apksigner" sign --ks debug.keystore --ks-pass pass:android \
+              --key-pass pass:android --out out/EchoNext-Spike-signed.apk out/aligned.apk
+            rm -f out/aligned.apk out/EchoNext-Spike.apk
+            mv out/EchoNext-Spike-signed.apk out/EchoNext-Spike.apk
+          fi
+          "$BUILD_TOOLS/apksigner" verify --print-certs out/EchoNext-Spike.apk | head -5 || true
+          ls -la out
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: spike-apk
           path: |
-            build/**/*.apk
+            out/*.apk
             build-log.txt
           if-no-files-found: warn
           retention-days: 14
