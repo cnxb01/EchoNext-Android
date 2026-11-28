@@ -34,7 +34,8 @@ qt_add_qml_module(appEchoNextSpike
 
 target_link_libraries(appEchoNextSpike PRIVATE Qt6::Quick)
 if(TARGET echo_android_audio)
-    target_link_libraries(appEchoNextSpike PRIVATE echo_android_audio)
+    # Packaged but deliberately NOT linked: main.cpp dlopen()s it so a load
+    # failure becomes a visible status line instead of a launch-time crash.
     set_target_properties(appEchoNextSpike PROPERTIES
         QT_ANDROID_EXTRA_LIBS "${RUST_LIB}"
     )
