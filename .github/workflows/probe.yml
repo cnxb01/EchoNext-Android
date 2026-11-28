@@ -1,11 +1,5 @@
 name: Android portability probe
 
-# Answers the two questions that gate the whole Android port:
-#   1. Is there a usable Qt 6.12 for Android (arm64) build?
-#   2. Does the Rust workspace cross-compile to aarch64-linux-android?
-# Everything is written to report files and uploaded, because job logs are not
-# always reachable from the requester's network.
-
 on:
   workflow_dispatch:
 
@@ -15,70 +9,66 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
       - name: Toolchain inventory
         run: |
           {
-            echo "# runner toolchain"
-            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
-            echo "ANDROID_NDK_LATEST_HOME=$ANDROID_NDK_LATEST_HOME"
-            echo "--- ndk versions ---"
-            ls "$ANDROID_SDK_ROOT/ndk" 2>/dev/null || true
-            echo "--- sdk platforms ---"
-            ls "$ANDROID_SDK_ROOT/platforms" 2>/dev/null | tail -5 || true
-            echo "--- java ---"
-            java -version 2>&1 | head -2
-            echo "--- rust ---"
-            rustc --version
+            echo "# ndk"; ls "$ANDROID_SDK_ROOT/ndk" 2>/dev/null || true
+            echo "# platforms"; ls "$ANDROID_SDK_ROOT/platforms" 2>/dev/null | tail -4 || true
+            echo "# java"; java -version 2>&1 | head -2
+            echo "# rust"; rustc --version
           } > report-00-toolchain.txt 2>&1
 
-      - name: Qt for Android availability
+      - name: Qt for Android — host vs target binaries
         continue-on-error: true
         run: |
+          python -m pip install --quiet aqtinstall
           {
-            echo "# aqt list-qt linux android --spec 6.12"
-            python -m pip install --quiet aqtinstall
-            (aqt list-qt linux android --spec 6.12 || python -m aqt list-qt linux android --spec 6.12) 2>&1 || true
+            echo "# versions aqt reports for android"
+            (aqt list-qt linux android || true) 2>&1 | tail -20
             echo
-            echo "# arch for 6.12.0"
-            (aqt list-qt linux android --arch 6.12.0 || true) 2>&1 || true
+            echo "# install 6.12.0 arm64_v8a + desktop host"
+            (aqt install-qt linux android 6.12.0 android_arm64_v8a --outputdir /tmp/qt-android || true) 2>&1 | tail -12
+            (aqt install-qt linux desktop 6.12.0 linux_gcc_64 --outputdir /tmp/qt-host || true) 2>&1 | tail -6
             echo
-            echo "# arch for 6.12.1"
-            (aqt list-qt linux android --arch 6.12.1 || true) 2>&1 || true
+            echo "# host tools in the android package (must be ELF x86-64 to run on CI)"
+            file /tmp/qt-android/6.12.0/android_arm64_v8a/bin/qt-cmake 2>/dev/null || true
+            file /tmp/qt-android/6.12.0/android_arm64_v8a/bin/qmake 2>/dev/null || true
             echo
-            echo "# install attempt 6.12.0 arm64_v8a"
-            (aqt install-qt linux android 6.12.0 android_arm64_v8a --outputdir /tmp/qt-android || true) 2>&1 | tail -30
+            echo "# target libraries (must be ELF aarch64)"
+            find /tmp/qt-android/6.12.0/android_arm64_v8a -name "libQt6Core*.so" | head -3 | while read -r f; do file "$f"; done
             echo
-            echo "# resulting tree"
-            ls /tmp/qt-android 2>/dev/null || true
-            ls /tmp/qt-android/6.12.0/android_arm64_v8a/bin 2>/dev/null | head -20 || true
+            echo "# androiddeployqt presence"
+            find /tmp/qt-android /tmp/qt-host -name "androiddeployqt" 2>/dev/null | head -3
           } > report-01-qt.txt 2>&1
 
       - name: Clone upstream sources
         run: git clone --depth 1 https://github.com/hoowhoami/EchoMusicNext.git src
 
-      - name: Rust cross-compile probe
+      - name: Rust cross-compile with NDK sysroot
         continue-on-error: true
         run: |
           NDK="$ANDROID_NDK_LATEST_HOME"
-          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android26-clang"
-          export CXX_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android26-clang++"
-          export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+          SYSROOT="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$BIN/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$SYSROOT --target=aarch64-linux-android26"
+          export CFLAGS_aarch64_linux_android="--sysroot=$SYSROOT --target=aarch64-linux-android26"
+          export CXXFLAGS_aarch64_linux_android="$CFLAGS_aarch64_linux_android"
           cd src
           {
-            echo "# rustup target add (pinned toolchain from rust-toolchain.toml)"
-            rustup target add aarch64-linux-android 2>&1 || true
-            rustup show active-toolchain 2>&1 || true
+            echo "# env"; echo "CC=$CC_aarch64_linux_android"; echo "BINDGEN=$BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android"
+            rustup target add aarch64-linux-android 2>&1 | tail -3
             echo
             for pkg in echo-audio echo-api echo-ffi; do
               echo "=== cargo check -p $pkg ==="
-              cargo check -p "$pkg" --target aarch64-linux-android 2>&1 | tail -60
+              cargo check -p "$pkg" --target aarch64-linux-android 2>&1 | tail -45
               echo
             done
           } > ../report-02-rust.txt 2>&1
