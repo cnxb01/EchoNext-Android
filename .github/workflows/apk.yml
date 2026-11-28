@@ -24,6 +24,22 @@ jobs:
           aqt install-qt linux android 6.12.0 android_arm64_v8a --outputdir /tmp/qt-android
           aqt install-qt linux desktop 6.12.0 linux_gcc_64 --outputdir /tmp/qt-host
 
+      - name: Build Rust audio probe (aarch64-linux-android)
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          SYSROOT="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$BIN/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CFLAGS_aarch64_linux_android="--sysroot=$SYSROOT --target=aarch64-linux-android26"
+          export CXXFLAGS_aarch64_linux_android="$CFLAGS_aarch64_linux_android"
+          rustup target add aarch64-linux-android
+          cargo build --release --manifest-path rust-tone/Cargo.toml --target aarch64-linux-android 2>&1 | tail -25
+          ls -la rust-tone/target/aarch64-linux-android/release/*.so
+          file rust-tone/target/aarch64-linux-android/release/libecho_android_audio.so
+
       - name: Configure and build APK (debug, installable)
         continue-on-error: true
         run: |
@@ -33,7 +49,6 @@ jobs:
           QT_HOST=/tmp/qt-host/6.12.0/gcc_64
           {
             echo "# ndk=$ANDROID_NDK_ROOT"
-            echo "# java: $(java -version 2>&1 | head -1)"
             set -x
             "$QT_ANDROID/bin/qt-cmake" -S spike -B build \
               -DCMAKE_BUILD_TYPE=Debug \
@@ -47,19 +62,13 @@ jobs:
       - name: Collect and sign APK if needed
         if: always()
         run: |
-          set -x
           mkdir -p out
-          find build -name "*.apk" | while read -r apk; do echo "found: $apk"; done
           APK=$(find build -name "*-debug.apk" | head -1)
           if [ -z "$APK" ]; then APK=$(find build -name "*.apk" | head -1); fi
           if [ -z "$APK" ]; then echo "no apk produced"; exit 0; fi
           cp "$APK" out/EchoNext-Spike.apk
           BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
-          if "$BUILD_TOOLS/aapt2" dump badging out/EchoNext-Spike.apk >/dev/null 2>&1; then
-            echo "apk parses"
-          fi
-          # 若仍是 unsigned，用临时 debug keystore 签一下，保证手机能装
-          if unzip -l out/EchoNext-Spike.apk | grep -q "META-INF/CERT.RSA\|META-INF/.*\.RSA"; then
+          if unzip -l out/EchoNext-Spike.apk | grep -q "META-INF/.*\.RSA"; then
             echo "already signed"
           else
             keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
@@ -71,7 +80,8 @@ jobs:
             rm -f out/aligned.apk out/EchoNext-Spike.apk
             mv out/EchoNext-Spike-signed.apk out/EchoNext-Spike.apk
           fi
-          "$BUILD_TOOLS/apksigner" verify --print-certs out/EchoNext-Spike.apk | head -5 || true
+          # 确认 Rust 库确实被打进 APK
+          unzip -l out/EchoNext-Spike.apk | grep -i "echo_android_audio\|libQt6Core" || true
           ls -la out
 
       - uses: actions/upload-artifact@v4
